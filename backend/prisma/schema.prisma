@@ -1,0 +1,169 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum EventStatus {
+  event_created
+  betting_open
+  betting_closed
+  result_declared
+  payout_completed
+  cancelled
+}
+
+enum TransactionType {
+  deposit
+  withdrawal
+  bet_deduction
+  payout_credit
+  refund
+}
+
+enum TransactionStatus {
+  pending
+  completed
+  failed
+  reversed
+}
+
+model User {
+  id             String    @id @default(uuid())
+  email          String    @unique
+  username       String    @unique
+  passwordHash   String
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  wallet         Wallet?
+  bets           Bet[]
+  createdEvents  PredictionEvent[] @relation("event_creator")
+  leaderboard    Leaderboard?
+
+  @@index([createdAt])
+}
+
+model Wallet {
+  id             String   @id @default(uuid())
+  userId         String   @unique
+  available      Decimal  @default(0) @db.Decimal(18, 6)
+  locked         Decimal  @default(0) @db.Decimal(18, 6)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user           User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions   WalletTransaction[]
+
+  @@index([available])
+}
+
+model WalletTransaction {
+  id               String            @id @default(uuid())
+  walletId          String
+  referenceId       String?
+  idempotencyKey    String           @unique
+  type              TransactionType
+  status            TransactionStatus @default(completed)
+  amount            Decimal          @db.Decimal(18, 6)
+  balanceAfter      Decimal          @db.Decimal(18, 6)
+  metadata          Json?
+  createdAt         DateTime         @default(now())
+
+  wallet            Wallet @relation(fields: [walletId], references: [id], onDelete: Restrict)
+
+  @@index([walletId, createdAt])
+  @@index([type, createdAt])
+  @@index([referenceId])
+}
+
+model PredictionEvent {
+  id               String       @id @default(uuid())
+  title            String
+  description      String?
+  slug             String       @unique
+  status           EventStatus  @default(event_created)
+  startsAt         DateTime
+  bettingClosesAt  DateTime
+  resultDeclaredAt DateTime?
+  payoutCompletedAt DateTime?
+  platformFeeBps   Int          @default(300)
+  createdBy        String
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  creator          User              @relation("event_creator", fields: [createdBy], references: [id], onDelete: Restrict)
+  options          PredictionOption[]
+  bets             Bet[]
+  result           EventResult?
+
+  @@index([status, bettingClosesAt])
+  @@index([startsAt])
+}
+
+model PredictionOption {
+  id             String   @id @default(uuid())
+  eventId        String
+  label          String
+  order          Int
+  createdAt      DateTime @default(now())
+
+  event          PredictionEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  bets           Bet[]
+
+  @@unique([eventId, label])
+  @@index([eventId, order])
+}
+
+model Bet {
+  id             String   @id @default(uuid())
+  eventId        String
+  optionId       String
+  userId         String
+  amount         Decimal  @db.Decimal(18, 6)
+  oddsSnapshot   Decimal? @db.Decimal(10, 4)
+  placedAt       DateTime @default(now())
+
+  event          PredictionEvent @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  option         PredictionOption @relation(fields: [optionId], references: [id], onDelete: Restrict)
+  user           User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([eventId, optionId])
+  @@index([userId, placedAt])
+  @@unique([eventId, userId, optionId, placedAt])
+}
+
+model EventResult {
+  id               String   @id @default(uuid())
+  eventId           String   @unique
+  winningOptionId   String
+  winningPool       Decimal  @db.Decimal(18, 6)
+  totalPool         Decimal  @db.Decimal(18, 6)
+  feeAmount         Decimal  @db.Decimal(18, 6)
+  declaredBy        String
+  declaredAt        DateTime @default(now())
+
+  event             PredictionEvent @relation(fields: [eventId], references: [id], onDelete: Restrict)
+
+  @@index([declaredAt])
+}
+
+model Leaderboard {
+  id               String   @id @default(uuid())
+  userId            String   @unique
+  totalWins         Int      @default(0)
+  totalPredictions  Int      @default(0)
+  predictionAccuracy Decimal @default(0) @db.Decimal(7, 4)
+  profitEarned      Decimal  @default(0) @db.Decimal(18, 6)
+  updatedAt         DateTime @updatedAt
+
+  user              User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([totalWins(sort: Desc)])
+  @@index([predictionAccuracy(sort: Desc)])
+  @@index([profitEarned(sort: Desc)])
+}
